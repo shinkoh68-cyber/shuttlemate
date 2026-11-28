@@ -3,128 +3,176 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 
 import { getCurrentUser } from "../../lib/auth";
-import pool from "../../lib/db";
 
-import LogoutButton from "../dashboard/LogoutButton";
-import CourtManager from "./CourtManager";
 import UserManager from "./UserManager";
+import UserRoleManager from "./UserRoleManager";
+import CourtManager from "./CourtManager";
 import AdminBookings from "./AdminBookings";
 
-// For the existing Next.js Cache Components setup
+
 export const instant = false;
 
-type CountRow = {
-  total: number;
-};
 
 export default async function AdminPage() {
-  // Verify login
+  // Check the logged-in user.
   const user = await getCurrentUser();
 
+  // Guests must log in first.
   if (!user) {
     redirect("/login");
   }
 
-  // Role-Based Access Control
+  // Only Admin accounts can access this page.
   if (user.role !== "admin") {
-    if (user.role === "owner") {
-      redirect("/owner");
-    }
-
     redirect("/dashboard");
   }
 
-  // Dashboard statistics
-  const [
-    [userRows],
-    [courtRows],
-    [bookingRows],
-  ] = await Promise.all([
-    pool.query(
-      "SELECT COUNT(*) AS total FROM users"
-    ),
-    pool.query(
-      "SELECT COUNT(*) AS total FROM courts"
-    ),
-    pool.query(
-      "SELECT COUNT(*) AS total FROM bookings"
-    ),
-  ]) as [
-    [CountRow[], unknown],
-    [CountRow[], unknown],
-    [CountRow[], unknown]
-  ];
-
-  const totalUsers = Number(
-    userRows[0]?.total ?? 0
-  );
-
-  const totalCourts = Number(
-    courtRows[0]?.total ?? 0
-  );
-
-  const totalBookings = Number(
-    bookingRows[0]?.total ?? 0
-  );
-
   return (
-    <main className="booking-page">
-      <div className="dashboard-wrapper">
-
-        {/* Header */}
-        <header className="dashboard-header">
+    <main
+      className="admin-dashboard"
+      style={{
+        minHeight: "100vh",
+        background: "#081724",
+        color: "#ffffff",
+        padding: "32px 20px 70px",
+      }}
+    >
+      <div
+        style={{
+          maxWidth: "1200px",
+          margin: "0 auto",
+        }}
+      >
+        {/* Dashboard Header */}
+        <header
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+            flexWrap: "wrap",
+            gap: "16px",
+            marginBottom: "30px",
+          }}
+        >
           <div>
-            <span className="dashboard-label">
-              SHUTTLEMATE ADMIN PORTAL
-            </span>
+            <p
+              style={{
+                color: "#34d399",
+                fontWeight: 700,
+                fontSize: "13px",
+                letterSpacing: "2px",
+                marginBottom: "8px",
+              }}
+            >
+              SHUTTLEMATE ADMINISTRATION
+            </p>
 
-            <h1>Admin Dashboard 🛡️</h1>
+            <h1
+              style={{
+                fontSize: "32px",
+                fontWeight: 800,
+                marginBottom: "8px",
+              }}
+            >
+              Admin Dashboard
+            </h1>
 
-            <p>
-              Welcome, {user.fullname}.
-              Manage badminton courts, users,
-              owners, and bookings.
+            <p style={{ color: "#94a3b8" }}>
+              Welcome back, {user.fullname}
             </p>
           </div>
 
-          <LogoutButton />
+          <Link
+            href="/"
+            style={{
+              textDecoration: "none",
+              background: "#102638",
+              border: "1px solid #28465a",
+              color: "#ffffff",
+              padding: "12px 20px",
+              borderRadius: "12px",
+              fontWeight: 600,
+            }}
+          >
+            Back to Homepage
+          </Link>
         </header>
 
-        {/* Main statistics */}
-        <section className="admin-stats">
-          <div className="admin-stat-card">
-            <span>Total Users</span>
-            <strong>{totalUsers}</strong>
-          </div>
+        {/* Navigation */}
+        <nav
+          style={{
+            display: "flex",
+            gap: "10px",
+            flexWrap: "wrap",
+            marginBottom: "28px",
+          }}
+        >
+          <a href="#manage-users" style={navStyle}>
+            Manage Users
+          </a>
 
-          <div className="admin-stat-card">
-            <span>Total Courts</span>
-            <strong>{totalCourts}</strong>
-          </div>
+          <a href="#change-role" style={navStyle}>
+            Change Role
+          </a>
 
-          <div className="admin-stat-card">
-            <span>Total Bookings</span>
-            <strong>{totalBookings}</strong>
-          </div>
+          <a href="#manage-courts" style={navStyle}>
+            Manage Courts
+          </a>
+
+          <a href="#manage-bookings" style={navStyle}>
+            Bookings
+          </a>
+        </nav>
+
+        {/* User Management */}
+        <section
+          id="manage-users"
+          style={sectionStyle}
+        >
+          <UserManager />
         </section>
 
-        {/* Add, Edit and Delete Courts */}
-        <CourtManager />
+        {/* NEW: User Role Management */}
+        <section
+          id="change-role"
+          style={sectionStyle}
+        >
+          <UserRoleManager />
+        </section>
 
-        {/* Registered Users and Court Ownership */}
-        <UserManager />
+        {/* Court Management */}
+        <section
+          id="manage-courts"
+          style={sectionStyle}
+        >
+          <CourtManager />
+        </section>
 
-        {/* All Booking Records */}
-        <AdminBookings />
-
-        {/* Navigation */}
-        <footer className="owner-bottom-navigation">
-          <Link href="/">
-            ← Back to ShuttleMate Homepage
-          </Link>
-        </footer>
-
+        {/* Booking Management */}
+        <section
+          id="manage-bookings"
+          style={sectionStyle}
+        >
+          <AdminBookings />
+        </section>
       </div>
     </main>
   );
 }
+
+const navStyle = {
+  display: "inline-block",
+  textDecoration: "none",
+  padding: "11px 17px",
+  borderRadius: "10px",
+  border: "1px solid #28465a",
+  background: "#102638",
+  color: "#ffffff",
+  fontSize: "14px",
+  fontWeight: 600,
+};
+
+const sectionStyle = {
+  marginBottom: "34px",
+  scrollMarginTop: "24px",
+};
