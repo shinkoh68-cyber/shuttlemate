@@ -10,13 +10,20 @@ import {
 
 type Court = {
   id: number;
+  owner_id: number | null;
+  owner_name: string | null;
   name: string;
   location: string;
   price_per_hour: number | string;
   image_url: string | null;
   description: string | null;
-  owner_id: number | null;
-  owner_name: string | null;
+};
+
+type Owner = {
+  id: number;
+  fullname: string;
+  email: string;
+  role: string;
 };
 
 type CourtForm = {
@@ -25,6 +32,7 @@ type CourtForm = {
   price_per_hour: string;
   image_url: string;
   description: string;
+  owner_id: string;
 };
 
 const emptyForm: CourtForm = {
@@ -33,11 +41,13 @@ const emptyForm: CourtForm = {
   price_per_hour: "",
   image_url: "",
   description: "",
+  owner_id: "",
 };
 
 export default function CourtManager() {
   const [courts, setCourts] = useState<Court[]>([]);
-  const [form, setForm] = useState<CourtForm>(emptyForm);
+  const [owners, setOwners] = useState<Owner[]>([]);
+  const [form, setForm] = useState<CourtForm>({ ...emptyForm });
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -48,7 +58,6 @@ export default function CourtManager() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
-  // Load courts from MySQL
   const loadCourts = useCallback(async () => {
     setLoading(true);
 
@@ -60,10 +69,12 @@ export default function CourtManager() {
       const data = await response.json();
 
       if (!response.ok || !data.success) {
-        throw new Error(data.error || "Failed to load courts");
+        throw new Error(
+          data.error || "Failed to load courts"
+        );
       }
 
-      setCourts(data.courts);
+      setCourts(data.courts || []);
       setError("");
     } catch (err) {
       setError(
@@ -76,9 +87,42 @@ export default function CourtManager() {
     }
   }, []);
 
+  const loadOwners = useCallback(async () => {
+    try {
+      const response = await fetch("/api/admin/users", {
+        cache: "no-store",
+      });
+
+      const data = await response.json();
+
+      if (!response.ok || !data.success) {
+        throw new Error(
+          data.error || "Failed to load owners"
+        );
+      }
+
+      const userList = Array.isArray(data.users)
+        ? data.users
+        : [];
+
+      setOwners(
+        userList.filter(
+          (user: Owner) => user.role === "owner"
+        )
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load owners"
+      );
+    }
+  }, []);
+
   useEffect(() => {
     void loadCourts();
-  }, [loadCourts]);
+    void loadOwners();
+  }, [loadCourts, loadOwners]);
 
   function updateField(
     field: keyof CourtForm,
@@ -90,7 +134,6 @@ export default function CourtManager() {
     }));
   }
 
-  // Edit selected court
   function startEditing(court: Court) {
     setEditingId(court.id);
     setError("");
@@ -102,6 +145,10 @@ export default function CourtManager() {
       price_per_hour: String(court.price_per_hour),
       image_url: court.image_url || "",
       description: court.description || "",
+      owner_id:
+        court.owner_id !== null
+          ? String(court.owner_id)
+          : "",
     });
 
     document
@@ -114,13 +161,14 @@ export default function CourtManager() {
 
   function cancelEditing() {
     setEditingId(null);
-    setForm(emptyForm);
+    setForm({ ...emptyForm });
     setError("");
     setMessage("");
   }
 
-  // Add or update a court
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(
+    event: FormEvent<HTMLFormElement>
+  ) {
     event.preventDefault();
 
     if (saving) return;
@@ -147,6 +195,9 @@ export default function CourtManager() {
           price_per_hour: Number(form.price_per_hour),
           image_url: form.image_url.trim(),
           description: form.description.trim(),
+          owner_id: form.owner_id
+            ? Number(form.owner_id)
+            : null,
         }),
       });
 
@@ -162,13 +213,13 @@ export default function CourtManager() {
       }
 
       setEditingId(null);
-      setForm(emptyForm);
+      setForm({ ...emptyForm });
 
       await loadCourts();
 
       setMessage(
         isEditing
-          ? "Court updated successfully!"
+          ? "Court and owner updated successfully!"
           : "Court added successfully!"
       );
     } catch (err) {
@@ -182,7 +233,6 @@ export default function CourtManager() {
     }
   }
 
-  // Delete a court
   async function deleteCourt(court: Court) {
     const confirmed = window.confirm(
       `Delete "${court.name}"?\n\n` +
@@ -212,7 +262,7 @@ export default function CourtManager() {
 
       if (editingId === court.id) {
         setEditingId(null);
-        setForm(emptyForm);
+        setForm({ ...emptyForm });
       }
 
       await loadCourts();
@@ -228,9 +278,24 @@ export default function CourtManager() {
     }
   }
 
+  function getOwnerLabel(court: Court) {
+    if (court.owner_name) {
+      return court.owner_name;
+    }
+
+    if (court.owner_id !== null) {
+      const owner = owners.find(
+        (item) => item.id === Number(court.owner_id)
+      );
+
+      return owner?.fullname || `Owner #${court.owner_id}`;
+    }
+
+    return "Unassigned";
+  }
+
   return (
     <div className="admin-manager">
-      {/* Add/Edit Court Form */}
       <section
         id="court-form-section"
         className="admin-management-panel"
@@ -250,7 +315,7 @@ export default function CourtManager() {
 
           <p>
             {editingId !== null
-              ? "Update the information of this court."
+              ? "Update the court information and assigned owner."
               : "Register a new badminton venue in ShuttleMate."}
           </p>
         </div>
@@ -330,19 +395,51 @@ export default function CourtManager() {
                 }
               />
             </div>
+
+            <div className="admin-form-field">
+              <label htmlFor="court-owner">
+                Assign Court Owner
+              </label>
+              <select
+                id="court-owner"
+                value={form.owner_id}
+                onChange={(e) =>
+                  updateField("owner_id", e.target.value)
+                }
+              >
+                <option value="">Unassigned</option>
+
+                {owners.map((owner) => (
+                  <option
+                    key={owner.id}
+                    value={owner.id}
+                  >
+                    {owner.fullname} ({owner.email})
+                  </option>
+                ))}
+              </select>
+
+              <small>
+                Select a registered Court Owner.
+              </small>
+            </div>
           </div>
 
           <div className="admin-form-field">
             <label htmlFor="court-description">
               Description
             </label>
+
             <textarea
               id="court-description"
               rows={4}
               placeholder="Describe the court facilities..."
               value={form.description}
               onChange={(e) =>
-                updateField("description", e.target.value)
+                updateField(
+                  "description",
+                  e.target.value
+                )
               }
             />
           </div>
@@ -392,11 +489,12 @@ export default function CourtManager() {
         )}
       </section>
 
-      {/* All Courts Table */}
       <section className="admin-management-panel">
         <div className="admin-manager-heading">
           <span>ALL VENUES</span>
+
           <h2>Manage Courts</h2>
+
           <p>
             {courts.length} badminton courts registered
           </p>
@@ -439,7 +537,7 @@ export default function CourtManager() {
                     </td>
 
                     <td>
-                      {court.owner_name || "Unassigned"}
+                      {getOwnerLabel(court)}
                     </td>
 
                     <td>
@@ -447,8 +545,13 @@ export default function CourtManager() {
                         <button
                           type="button"
                           className="admin-edit-btn"
-                          onClick={() => startEditing(court)}
-                          disabled={saving || deletingId !== null}
+                          onClick={() =>
+                            startEditing(court)
+                          }
+                          disabled={
+                            saving ||
+                            deletingId !== null
+                          }
                         >
                           Edit
                         </button>
@@ -456,8 +559,13 @@ export default function CourtManager() {
                         <button
                           type="button"
                           className="admin-delete-btn"
-                          onClick={() => deleteCourt(court)}
-                          disabled={saving || deletingId !== null}
+                          onClick={() =>
+                            deleteCourt(court)
+                          }
+                          disabled={
+                            saving ||
+                            deletingId !== null
+                          }
                         >
                           {deletingId === court.id
                             ? "Deleting..."

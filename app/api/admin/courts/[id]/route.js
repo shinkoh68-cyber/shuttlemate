@@ -1,231 +1,219 @@
 
 import pool from "../../../../../lib/db";
 import { requireRole } from "../../../../../lib/auth";
-import { NextResponse } from "next/server";
 
-function errorResponse(message, status) {
-  return NextResponse.json(
-    { success: false, error: message },
-    { status }
+async function checkAdmin() {
+  return requireRole(["admin"]);
+}
+
+function unauthorized(auth) {
+  return Response.json(
+    { success: false, error: auth.error },
+    { status: auth.status }
   );
 }
 
-function getCourtId(value) {
-  const id = Number(value);
+async function getCourtId(context) {
+  const params = await context.params;
+  const id = Number(params.id);
 
-  return Number.isSafeInteger(id) && id > 0
-    ? id
-    : null;
+  if (!Number.isSafeInteger(id) || id <= 0) {
+    return null;
+  }
+
+  return id;
 }
 
-// PATCH - Edit a court
-export async function PATCH(request, { params }) {
+// PATCH: Update court details and owner
+export async function PATCH(request, context) {
   try {
-    const auth = await requireRole(["admin"]);
+    const auth = await checkAdmin();
 
     if (!auth.success) {
-      return errorResponse(auth.error, auth.status);
+      return unauthorized(auth);
     }
 
-    const { id } = await params;
-    const courtId = getCourtId(id);
+    const courtId = await getCourtId(context);
 
     if (!courtId) {
-      return errorResponse("Invalid court ID", 400);
+      return Response.json(
+        { success: false, error: "Invalid court ID" },
+        { status: 400 }
+      );
     }
 
     const body = await request.json();
 
-    const name =
-      typeof body.name === "string"
-        ? body.name.trim()
-        : "";
-
-    const location =
-      typeof body.location === "string"
-        ? body.location.trim()
-        : "";
-
-    const description =
-      typeof body.description === "string"
-        ? body.description.trim()
-        : "";
-
-    const imageUrl =
-      typeof body.image_url === "string"
-        ? body.image_url.trim()
-        : "";
-
+    const name = String(body.name || "").trim();
+    const location = String(body.location || "").trim();
     const price = Number(body.price_per_hour);
+    const imageUrl = String(body.image_url || "").trim();
+    const description = String(body.description || "").trim();
+
+    const ownerProvided = Object.prototype.hasOwnProperty.call(
+      body,
+      "owner_id"
+    );
+
+    const ownerId =
+      body.owner_id === null ||
+      body.owner_id === undefined ||
+      body.owner_id === ""
+        ? null
+        : Number(body.owner_id);
 
     if (
       !name ||
-      name.length > 150 ||
       !location ||
-      location.length > 255 ||
-      body.price_per_hour === "" ||
-      body.price_per_hour == null ||
       !Number.isFinite(price) ||
       price <= 0 ||
-      price > 99999999.99 ||
-      Math.round(price * 100) !== price * 100
+      price > 99999999.99
     ) {
-      return errorResponse(
-        "Please enter valid court information",
-        400
+      return Response.json(
+        { success: false, error: "Invalid court details" },
+        { status: 400 }
       );
     }
 
-    if (imageUrl) {
-      try {
-        const url = new URL(imageUrl);
+    const [existing] = await pool.query(
+      "SELECT id, owner_id FROM courts WHERE id = ? LIMIT 1",
+      [courtId]
+    );
 
-        if (!["http:", "https:"].includes(url.protocol)) {
-          return errorResponse("Invalid image URL", 400);
-        }
-      } catch {
-        return errorResponse("Invalid image URL", 400);
+    if (existing.length === 0) {
+      return Response.json(
+        { success: false, error: "Court not found" },
+        { status: 404 }
+      );
+    }
+
+    // Preserve the current owner if owner_id was not provided.
+    const finalOwnerId = ownerProvided
+      ? ownerId
+      : existing[0].owner_id;
+
+    if (finalOwnerId !== null) {
+      if (
+        !Number.isSafeInteger(Number(finalOwnerId)) ||
+        Number(finalOwnerId) <= 0
+      ) {
+        return Response.json(
+          { success: false, error: "Invalid owner ID" },
+          { status: 400 }
+        );
+      }
+
+      const [owners] = await pool.query(
+        "SELECT id FROM users WHERE id = ? AND role = 'owner'",
+        [finalOwnerId]
+      );
+
+      if (owners.length === 0) {
+        return Response.json(
+          { success: false, error: "Selected owner does not exist" },
+          { status: 400 }
+        );
       }
     }
 
-    const [result] = await pool.query(
+    await pool.query(
       `UPDATE courts
        SET
          name = ?,
          location = ?,
          price_per_hour = ?,
          image_url = ?,
-         description = ?
+         description = ?,
+         owner_id = ?
        WHERE id = ?`,
       [
         name,
         location,
         price,
-        imageUrl || null,
-        description || null,
+        imageUrl,
+        description,
+        finalOwnerId,
         courtId,
       ]
     );
 
-    if (result.affectedRows === 0) {
-      return errorResponse("Court not found", 404);
-    }
-
-    return NextResponse.json({
+    return Response.json({
       success: true,
       message: "Court updated successfully",
-      court: {
-        id: courtId,
-        name,
-        location,
-        price_per_hour: price,
-        image_url: imageUrl || null,
-        description: description || null,
-      },
     });
   } catch (error) {
-    console.error("ADMIN EDIT COURT ERROR:", error);
+    console.error("ADMIN COURT PATCH ERROR:", error);
 
-    return errorResponse("Failed to update court", 500);
+    return Response.json(
+      { success: false, error: "Failed to update court" },
+      { status: 500 }
+    );
   }
 }
 
-// DELETE - Delete a court only if it has no
-// bookings and no time slots
-export async function DELETE(request, { params }) {
-  let connection;
-
+// DELETE: Remove a court
+export async function DELETE(request, context) {
   try {
-    const auth = await requireRole(["admin"]);
+    const auth = await checkAdmin();
 
     if (!auth.success) {
-      return errorResponse(auth.error, auth.status);
+      return unauthorized(auth);
     }
 
-    const { id } = await params;
-    const courtId = getCourtId(id);
+    const courtId = await getCourtId(context);
 
     if (!courtId) {
-      return errorResponse("Invalid court ID", 400);
+      return Response.json(
+        { success: false, error: "Invalid court ID" },
+        { status: 400 }
+      );
     }
 
-    connection = await pool.getConnection();
-    await connection.beginTransaction();
-
-    // Lock the court to serialize deletion with
-    // operations that reference the court.
-    const [courts] = await connection.query(
-      `SELECT id FROM courts
-       WHERE id = ?
-       FOR UPDATE`,
+    const [relatedBookings] = await pool.query(
+      "SELECT id FROM bookings WHERE court_id = ? LIMIT 1",
       [courtId]
     );
 
-    if (courts.length === 0) {
-      await connection.rollback();
-      return errorResponse("Court not found", 404);
-    }
-
-    const [bookings] = await connection.query(
-      `SELECT COUNT(*) AS total
-       FROM bookings
-       WHERE court_id = ?`,
-      [courtId]
-    );
-
-    const [slots] = await connection.query(
-      `SELECT COUNT(*) AS total
-       FROM time_slots
-       WHERE court_id = ?`,
+    const [relatedSlots] = await pool.query(
+      "SELECT id FROM time_slots WHERE court_id = ? LIMIT 1",
       [courtId]
     );
 
     if (
-      Number(bookings[0].total) > 0 ||
-      Number(slots[0].total) > 0
+      relatedBookings.length > 0 ||
+      relatedSlots.length > 0
     ) {
-      await connection.rollback();
-
-      return errorResponse(
-        "Cannot delete a court with existing bookings or time slots",
-        409
+      return Response.json(
+        {
+          success: false,
+          error: "Cannot delete a court with existing bookings or time slots",
+        },
+        { status: 409 }
       );
     }
 
-    await connection.query(
+    const [result] = await pool.query(
       "DELETE FROM courts WHERE id = ?",
       [courtId]
     );
 
-    await connection.commit();
-
-    return NextResponse.json({
-      success: true,
-      message: "Court deleted successfully",
-      courtId,
-    });
-  } catch (error) {
-    if (connection) {
-      try {
-        await connection.rollback();
-      } catch (rollbackError) {
-        console.error("ROLLBACK ERROR:", rollbackError);
-      }
-    }
-
-    console.error("ADMIN DELETE COURT ERROR:", error);
-
-    if (error.code === "ER_ROW_IS_REFERENCED_2") {
-      return errorResponse(
-        "Court is referenced by another record and cannot be deleted",
-        409
+    if (result.affectedRows === 0) {
+      return Response.json(
+        { success: false, error: "Court not found" },
+        { status: 404 }
       );
     }
 
-    return errorResponse("Failed to delete court", 500);
-  } finally {
-    if (connection) {
-      connection.release();
-    }
+    return Response.json({
+      success: true,
+      message: "Court deleted successfully",
+    });
+  } catch (error) {
+    console.error("ADMIN COURT DELETE ERROR:", error);
+
+    return Response.json(
+      { success: false, error: "Failed to delete court" },
+      { status: 500 }
+    );
   }
 }

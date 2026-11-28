@@ -1,45 +1,36 @@
 
-import { NextResponse } from "next/server";
 import pool from "../../../../lib/db";
 import { requireRole } from "../../../../lib/auth";
 
-function errorResponse(message, status = 400) {
-  return NextResponse.json(
-    {
-      success: false,
-      error: message,
-    },
-    { status }
-  );
-}
-
-// GET - All courts for Admin Dashboard
+// GET: List all courts with owner names
 export async function GET() {
   try {
     const auth = await requireRole(["admin"]);
 
     if (!auth.success) {
-      return errorResponse(
-        auth.error || "Access denied",
-        auth.status || 403
+      return Response.json(
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
 
-    const [courts] = await pool.query(
-      `SELECT
-         id,
-         owner_id,
-         name,
-         location,
-         price_per_hour,
-         image_url,
-         description,
-         created_at
-       FROM courts
-       ORDER BY id DESC`
-    );
+    const [courts] = await pool.query(`
+      SELECT
+        c.id,
+        c.owner_id,
+        c.name,
+        c.location,
+        c.price_per_hour,
+        c.image_url,
+        c.description,
+        c.created_at,
+        u.fullname AS owner_name
+      FROM courts c
+      LEFT JOIN users u ON c.owner_id = u.id
+      ORDER BY c.id DESC
+    `);
 
-    return NextResponse.json({
+    return Response.json({
       success: true,
       total: courts.length,
       courts,
@@ -47,118 +38,85 @@ export async function GET() {
   } catch (error) {
     console.error("ADMIN COURTS GET ERROR:", error);
 
-    return errorResponse(
-      "Failed to load courts",
-      500
+    return Response.json(
+      { success: false, error: "Failed to load courts" },
+      { status: 500 }
     );
   }
 }
 
-// POST - Add new badminton court
+// POST: Create a new court
 export async function POST(request) {
   try {
     const auth = await requireRole(["admin"]);
 
     if (!auth.success) {
-      return errorResponse(
-        auth.error || "Access denied",
-        auth.status || 403
+      return Response.json(
+        { success: false, error: auth.error },
+        { status: auth.status }
       );
     }
 
     const body = await request.json();
 
-    const name =
-      typeof body.name === "string"
-        ? body.name.trim()
-        : "";
-
-    const location =
-      typeof body.location === "string"
-        ? body.location.trim()
-        : "";
-
-    const description =
-      typeof body.description === "string"
-        ? body.description.trim()
-        : "";
-
-    const imageUrl =
-      typeof body.image_url === "string"
-        ? body.image_url.trim()
-        : "";
-
+    const name = String(body.name || "").trim();
+    const location = String(body.location || "").trim();
     const price = Number(body.price_per_hour);
+    const imageUrl = String(body.image_url || "").trim();
+    const description = String(body.description || "").trim();
 
-    if (!name || name.length > 150) {
-      return errorResponse(
-        "Court name is required (maximum 150 characters)"
-      );
-    }
-
-    if (!location || location.length > 255) {
-      return errorResponse(
-        "Court location is required (maximum 255 characters)"
-      );
-    }
+    const ownerId =
+      body.owner_id === null ||
+      body.owner_id === undefined ||
+      body.owner_id === ""
+        ? null
+        : Number(body.owner_id);
 
     if (
-      body.price_per_hour === undefined ||
-      body.price_per_hour === null ||
-      body.price_per_hour === "" ||
+      !name ||
+      !location ||
       !Number.isFinite(price) ||
       price <= 0 ||
-      price > 99999999.99 ||
-      !/^\d+(\.\d{1,2})?$/.test(
-        String(body.price_per_hour)
-      )
+      price > 99999999.99
     ) {
-      return errorResponse(
-        "Please enter a valid hourly price"
+      return Response.json(
+        { success: false, error: "Invalid court details" },
+        { status: 400 }
       );
     }
 
-    if (imageUrl) {
-      try {
-        const url = new URL(imageUrl);
+    if (ownerId !== null) {
+      if (!Number.isSafeInteger(ownerId) || ownerId <= 0) {
+        return Response.json(
+          { success: false, error: "Invalid owner ID" },
+          { status: 400 }
+        );
+      }
 
-        if (
-          url.protocol !== "http:" &&
-          url.protocol !== "https:"
-        ) {
-          return errorResponse(
-            "Image URL must start with http or https"
-          );
-        }
-      } catch {
-        return errorResponse("Invalid image URL");
+      const [owners] = await pool.query(
+        "SELECT id FROM users WHERE id = ? AND role = 'owner'",
+        [ownerId]
+      );
+
+      if (owners.length === 0) {
+        return Response.json(
+          { success: false, error: "Court owner not found" },
+          { status: 400 }
+        );
       }
     }
 
     const [result] = await pool.query(
       `INSERT INTO courts
-       (
-         owner_id,
-         name,
-         location,
-         price_per_hour,
-         image_url,
-         description
-       )
-       VALUES (NULL, ?, ?, ?, ?, ?)`,
-      [
-        name,
-        location,
-        price,
-        imageUrl || null,
-        description || null,
-      ]
+        (owner_id, name, location, price_per_hour, image_url, description)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [ownerId, name, location, price, imageUrl, description]
     );
 
-    return NextResponse.json(
+    return Response.json(
       {
         success: true,
-        message: "Court added successfully",
+        message: "Court created successfully",
         courtId: result.insertId,
       },
       { status: 201 }
@@ -166,9 +124,9 @@ export async function POST(request) {
   } catch (error) {
     console.error("ADMIN COURTS POST ERROR:", error);
 
-    return errorResponse(
-      "Failed to create court",
-      500
+    return Response.json(
+      { success: false, error: "Failed to create court" },
+      { status: 500 }
     );
   }
 }
